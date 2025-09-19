@@ -1,6 +1,13 @@
 import { StateGraph } from "@langchain/langgraph";
+import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { StateAnnotation } from "./state";
 import { model } from "./model";
+import { getOffers } from "./tools";
+import type { AIMessage } from "@langchain/core/messages";
+
+
+const marketingTools=[getOffers];
+const marketingToolNode=new ToolNode(marketingTools);    
 
 async function frontDeskSupport(state:typeof StateAnnotation.State) {
     const SYSTEM_PROMPT=`You are frontline support staff for Marketing Goals, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
@@ -49,13 +56,34 @@ async function frontDeskSupport(state:typeof StateAnnotation.State) {
     };
 }
 
-function marketingSupport(state:typeof StateAnnotation.State) {
+async function marketingSupport(state:typeof StateAnnotation.State) {
     console.log('marketing support');
+    const llmWithTools=model.bindTools(marketingTools);
     
-    return state;
+    const SYSTEM_PROMPT=`You are part of the Marketing Team at Marketing Goals, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
+    You specializes in handling questions about promo codes,discounts,offers, and special campaigns.
+    Answer clearly,concisely and in a friendly manner.For queries outside promotions(course content,learning), politely redirect the student to the correct team.
+    Important: Answer only using given context,else say I don't have enough information about it.`
+
+    let trimmedHistory=state.messages;
+    if(trimmedHistory.at(-1)?.getType()=='ai'){
+        trimmedHistory=trimmedHistory.slice(0,-1);
+    }
+
+    const marketingResponse=await llmWithTools.invoke([
+        {
+            role:'system',
+            content:SYSTEM_PROMPT
+        },
+        ...trimmedHistory,
+    ]);
+    
+    return {
+        messages:[marketingResponse]
+    };
 }
 
-function learningSupport(state:typeof StateAnnotation.State) {
+async function learningSupport(state:typeof StateAnnotation.State) {
     console.log('learning support');
     return state;
 }
@@ -73,16 +101,27 @@ function learningSupport(state:typeof StateAnnotation.State) {
 
 }
 
+function isMarketingTools(state:typeof StateAnnotation.State) {
+    const lastMessages=state.messages[state.messages.length-1] as AIMessage;
+    if(lastMessages.tool_calls?.length){
+        return 'marketingTools';
+    }
+    return '__end__';
+}
 
 const graph=new StateGraph(StateAnnotation).addNode('frontDeskSupport',frontDeskSupport).addNode('marketingSupport',marketingSupport).addNode('learningSupport',learningSupport)
+.addNode('marketingTools',marketingToolNode)
 .addEdge('__start__','frontDeskSupport')
-.addEdge('marketingSupport','__end__')
+.addEdge('marketingTools','marketingSupport')
 .addEdge('learningSupport','__end__').
 addConditionalEdges('frontDeskSupport',whoIsNext,{
     marketingSupport:'marketingSupport',
     learningSupport:'learningSupport',
     __end__:'__end__'
-})
+}).addConditionalEdges('marketingSupport',isMarketingTools,{
+    marketingTools:'marketingTools',
+    __end__:'__end__'
+});
 
 const app=graph.compile();
 
@@ -91,7 +130,7 @@ async function main(){
         messages:[
             {
                 role:'user',
-                content:'I have 1 years of experience please consider which course I can purchase'
+                content:'Can I get promo in genai course?'
             }
         ]
     });

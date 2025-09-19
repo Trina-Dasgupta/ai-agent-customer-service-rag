@@ -2,12 +2,16 @@ import { StateGraph } from "@langchain/langgraph";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { StateAnnotation } from "./state";
 import { model } from "./model";
-import { getOffers } from "./tools";
+import { getOffers, knowlegeBaseRetreiverTool } from "./tools";
 import type { AIMessage } from "@langchain/core/messages";
 
-
+// marketing tools 
 const marketingTools=[getOffers];
-const marketingToolNode=new ToolNode(marketingTools);    
+const marketingToolNode=new ToolNode(marketingTools); 
+
+// learning tools
+const learningTools=[knowlegeBaseRetreiverTool];
+const learningToolNode=new ToolNode(learningTools);
 
 async function frontDeskSupport(state:typeof StateAnnotation.State) {
     const SYSTEM_PROMPT=`You are frontline support staff for Marketing Goals, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
@@ -57,7 +61,6 @@ async function frontDeskSupport(state:typeof StateAnnotation.State) {
 }
 
 async function marketingSupport(state:typeof StateAnnotation.State) {
-    console.log('marketing support');
     const llmWithTools=model.bindTools(marketingTools);
     
     const SYSTEM_PROMPT=`You are part of the Marketing Team at Marketing Goals, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
@@ -84,8 +87,29 @@ async function marketingSupport(state:typeof StateAnnotation.State) {
 }
 
 async function learningSupport(state:typeof StateAnnotation.State) {
-    console.log('learning support');
-    return state;
+    const SYSTEM_PROMPT=`You are part of the Learning Support  Team at Marketing Goals, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
+    You assist students with questions about available courses,syllabus coverage,learning paths, and study strategies.Keep your answer concise,clear, and supportive.Strictly use information from retreived context for answering queries.If the query is about learning issues,politely redirect the student to the respective team.
+    Important: Call retrieve_learning_knowledge_base max 3 times if the tool result is not relavant to original query.`
+
+    let trimmedHistory=state.messages;
+    if(trimmedHistory.at(-1)?.getType()=='ai'){
+        trimmedHistory=trimmedHistory.slice(0,-1);
+    }
+
+    const llmWithTools=model.bindTools(learningTools);
+
+    const learningResponse=await llmWithTools.invoke([
+        {
+            role:'system',
+            content:SYSTEM_PROMPT
+        },
+        ...trimmedHistory,
+    ]);
+    
+    return {
+        messages:[learningResponse]
+    };
+
 }
 
  function whoIsNext(state:typeof StateAnnotation.State) {
@@ -109,17 +133,29 @@ function isMarketingTools(state:typeof StateAnnotation.State) {
     return '__end__';
 }
 
+function isLearningTools(state:typeof StateAnnotation.State) {
+    const lastMessages=state.messages[state.messages.length-1] as AIMessage;
+    if(lastMessages.tool_calls?.length){
+        return 'learningTools';
+    }
+    return '__end__';
+}
+
 const graph=new StateGraph(StateAnnotation).addNode('frontDeskSupport',frontDeskSupport).addNode('marketingSupport',marketingSupport).addNode('learningSupport',learningSupport)
 .addNode('marketingTools',marketingToolNode)
+.addNode('learningTools',learningToolNode)
 .addEdge('__start__','frontDeskSupport')
 .addEdge('marketingTools','marketingSupport')
-.addEdge('learningSupport','__end__').
+.addEdge('learningTools','learningSupport').
 addConditionalEdges('frontDeskSupport',whoIsNext,{
     marketingSupport:'marketingSupport',
     learningSupport:'learningSupport',
     __end__:'__end__'
 }).addConditionalEdges('marketingSupport',isMarketingTools,{
     marketingTools:'marketingTools',
+    __end__:'__end__'
+}).addConditionalEdges('learningSupport',isLearningTools,{
+    learningTools:'learningTools',
     __end__:'__end__'
 });
 
@@ -130,7 +166,7 @@ async function main(){
         messages:[
             {
                 role:'user',
-                content:'Can I get promo in genai course?'
+                content:'What is the time frame of web development course?'
             }
         ]
     });

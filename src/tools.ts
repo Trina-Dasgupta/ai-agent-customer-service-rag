@@ -1,4 +1,6 @@
 import { tool } from "@langchain/core/tools";
+import { createRetrieverTool } from "langchain/tools/retriever";
+import { vectorStore } from "./indexDocs";
 
 export const getOffers=tool(()=>{
     return JSON.stringify([
@@ -14,4 +16,11 @@ export const getOffers=tool(()=>{
 },{
     name:'offers_query_tool',
     description:'Call this tool to get the available discounts and offers',
+});
+
+
+const retreiver=vectorStore.asRetriever();
+export const knowlegeBaseRetreiverTool=createRetrieverTool(retreiver,{
+    name:'retrieve_learning_knowledge_base',
+    description:'Search and return information about syllabus,courses,FAQs,career doubts.',
 })

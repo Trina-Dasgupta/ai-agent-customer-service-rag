@@ -1,4 +1,5 @@
-import { StateGraph } from "@langchain/langgraph";
+import readline from "node:readline/promises";
+import { MemorySaver, StateGraph } from "@langchain/langgraph";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { StateAnnotation } from "./state";
 import { model } from "./model";
@@ -159,21 +160,31 @@ addConditionalEdges('frontDeskSupport',whoIsNext,{
     __end__:'__end__'
 });
 
-const app=graph.compile();
+const app=graph.compile({checkpointer:new MemorySaver()});
 
 async function main(){
-    const stream=await app.stream({
-        messages:[
-            {
-                role:'user',
-                content:'What is the time frame of web development course?'
-            }
-        ]
-    });
-    for await(const chunk of stream){
-        console.log("-----STEP----")
-        console.log(chunk);
-        console.log("-----STEP----")
+    const rl=readline.createInterface(process.stdin,process.stdout);
+    while(true){
+        const query=await rl.question('You:');
+        if(query=='exit'){
+            break;
+        }
+        
+        // Single invoke call with thread_id config
+        const state=await app.invoke({
+            messages:[
+                {
+                    role:'user',
+                    content:query
+                }
+            ]
+        },{
+            configurable:{thread_id:'1'}
+        });
+        
+        console.log("Assistant:",state?.messages[state?.messages?.length-1]?.content);
     }
+    
+    rl.close();
 }
 main();
